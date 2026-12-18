@@ -47,7 +47,7 @@
 
       <div class="section-head">
         <h2>질문</h2>
-        <button class="btn primary" id="addQuestion" type="button">＋ 질문 추가</button>
+        <button class="btn primary" id="addQuestion" type="button">＋ 질문 추가</button><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><label for="fr-template">템플릿</label><select id="fr-template"><option value="0">수업 만족도</option><option value="1">프로젝트 피드백</option><option value="2">행사 의견 조사</option><option value="3">퀴즈 제작</option></select><button class="btn" id="fr-apply-template" type="button">적용</button><button class="btn" id="fr-backup" type="button">초안 JSON 내보내기</button><button class="btn" id="fr-import" type="button">초안 가져오기</button><input type="file" id="fr-import-file" accept=".json,application/json" hidden></div>
       </div>
       <div id="questions"></div>
 
@@ -119,7 +119,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script defer src="./assets/app.js"></script>
+<script defer src="./assets/app.js?v=20261219-fr10"></script>
 <script type="module" src="https://semicolonxss.github.io/Formwheel/assets/live-presence.js?v=20261017-duration"></script>
 
 <!-- 세랜 대규모 개선: 독립형 도움말, 공유, 단축키. 게임 로직 및 데이터 저장은 변경하지 않음. -->
