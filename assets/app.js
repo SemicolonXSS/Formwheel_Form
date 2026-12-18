@@ -875,6 +875,16 @@
     }
   }
 
+  const frTemplates=[["수업 만족도","오늘 수업에 대한 의견을 알려주세요.",[["수업이 이해하기 쉬웠나요?","choice",["매우 쉬움","쉬움","보통","어려움"]],["더 연습하고 싶은 내용은?","text",[]],["좋았던 활동은?","checkbox",["설명","실습","퀴즈","발표"]]]],["프로젝트 피드백","프로젝트 사용 후 의견을 남겨주세요.",[["사용성은 어땠나요?","choice",["좋음","보통","개선 필요"]],["좋았던 기능은?","text",[]],["개선할 점은?","text",[]]]],["행사 의견 조사","행사 준비를 위한 의견을 모읍니다.",[["선호하는 활동","checkbox",["게임","체험","발표","전시"]],["희망 시간대","choice",["오전","오후"]],["추가 제안","text",[]]]],["퀴즈 제작","질문과 선택지를 편집해 퀴즈로 활용하세요.",[["첫 번째 질문","choice",["선택지 1","선택지 2","선택지 3","선택지 4"]],["두 번째 질문","choice",["선택지 1","선택지 2","선택지 3","선택지 4"]]]]];
+  function applyFrDraft(data){
+    titleEl.value=data.title;descEl.value=data.description;
+    questions=data.questions.map(q=>({text:q.text,type:q.type,choices:[...q.choices],wheelAnswers:Array.isArray(q.wheelAnswers)?q.wheelAnswers.filter(x=>typeof x==='string').slice(0,100):[]}));
+    renderQuestions();updatePreview();showToast('초안 편집기에 적용했어요. 저장 버튼을 누르면 보관됩니다.');
+  }
+  $('#fr-apply-template')?.addEventListener('click',()=>{const t=frTemplates[Number($('#fr-template').value)];if(!t||!confirm('편집 중인 내용을 템플릿으로 교체할까요? 저장된 초안은 저장 버튼을 누르기 전까지 유지됩니다.'))return;applyFrDraft({title:t[0],description:t[1],questions:t[2].map(([text,type,choices])=>({text,type,choices}))})});
+  $('#fr-backup')?.addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,...getFormData()},null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='formwheel-form-draft.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+  $('#fr-import')?.addEventListener('click',()=>$('#fr-import-file').click());
+  $('#fr-import-file')?.addEventListener('change',async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;try{if(file.size>200000)throw Error();const d=JSON.parse(await file.text());if(d.version!==1||typeof d.title!=='string'||d.title.length>120||typeof d.description!=='string'||d.description.length>500||!Array.isArray(d.questions)||d.questions.length<1||d.questions.length>100||!d.questions.every(q=>q&&typeof q.text==='string'&&q.text.length<=500&&['text','choice','checkbox'].includes(q.type)&&Array.isArray(q.choices)&&q.choices.length<=100&&q.choices.every(x=>typeof x==='string'&&x.length<=500)))throw Error();if(confirm('현재 편집 내용을 가져온 초안으로 교체할까요?'))applyFrDraft(d)}catch{showToast('지원하지 않는 초안 파일입니다.')}});
   $('#addQuestion').addEventListener('click', () => {
     questions.push({
       text: '',
