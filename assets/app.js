@@ -163,6 +163,7 @@
       qInput.type = 'text';
       qInput.maxLength = 300;
       qInput.placeholder = '질문을 입력하세요';
+      qInput.setAttribute('aria-label', `${index + 1}번 질문`);
       qInput.value = q.text || '';
       qInput.addEventListener('input', (event) => {
         questions[index].text = event.target.value;
@@ -170,6 +171,7 @@
       });
 
       const select = document.createElement('select');
+      select.setAttribute('aria-label', `${index + 1}번 질문 유형`);
       [
         ['choice', '객관식'],
         ['checkbox', '체크박스'],
@@ -211,6 +213,7 @@
           input.type = 'text';
           input.maxLength = 200;
           input.value = choice || '';
+          input.setAttribute('aria-label', `${index + 1}번 질문의 ${cIndex + 1}번 선택지`);
           input.addEventListener('input', (event) => {
             questions[index].choices[cIndex] = event.target.value;
             updatePreview();
@@ -320,9 +323,15 @@
     };
   }
 
+  let sharedDraftPending = false;
   function save(showMessage = true) {
+    // An imported edit link is a temporary draft until an explicit save.
+    if (sharedDraftPending && !showMessage) return false;
     try {
+      if (sharedDraftPending && localStorage.getItem('formwheel_form') !== null &&
+          !window.confirm('공유된 초안으로 기존 저장 내용을 교체할까요?')) return false;
       localStorage.setItem('formwheel_form', JSON.stringify(getFormData()));
+      sharedDraftPending = false;
       if (showMessage) showToast('Form이 저장됐어요!');
       return true;
     } catch (error) {
@@ -331,31 +340,37 @@
     }
   }
 
+  // Validate the complete draft before changing any editor state.
+  function normalizeDraft(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        typeof data.title !== 'string' || typeof data.description !== 'string' ||
+        !Array.isArray(data.questions)) throw new Error('Invalid draft');
+    const normalized = data.questions.map(q => {
+      if (!q || typeof q.text !== 'string' || !['text', 'choice', 'checkbox'].includes(q.type) ||
+          !Array.isArray(q.choices) || !q.choices.every(v => typeof v === 'string')) {
+        throw new Error('Invalid question');
+      }
+      return { text: q.text, type: q.type, choices: [...q.choices],
+        wheelAnswers: Array.isArray(q.wheelAnswers) ? q.wheelAnswers.filter(v => typeof v === 'string') : [] };
+    });
+    return { title: data.title, description: data.description, questions: normalized };
+  }
+
+  function setDraft(data) {
+    titleEl.value = data.title;
+    descEl.value = data.description;
+    questions = data.questions;
+  }
+
   function load() {
     try {
       const raw = localStorage.getItem('formwheel_form');
-      if (!raw) return;
-
-      const data = JSON.parse(raw);
-      if (!data || typeof data !== 'object') return;
-
-      titleEl.value = typeof data.title === 'string' ? data.title : '';
-      descEl.value = typeof data.description === 'string' ? data.description : '';
-
-      if (Array.isArray(data.questions)) {
-        questions = data.questions.map(q => ({
-          text: typeof q.text === 'string' ? q.text : '',
-          type: q.type === 'text' ? 'text' : (q.type === 'checkbox' ? 'checkbox' : 'choice'),
-          choices: Array.isArray(q.choices) ? q.choices.map(v => String(v || '')) : [],
-          wheelAnswers: Array.isArray(q.wheelAnswers) ? q.wheelAnswers.map(v => String(v || '')) : []
-        }));
-
-        if (!questions.length) {
-          questions = [{ text: '', type: 'choice', choices: ['선택지 1', '선택지 2'] }];
-        }
-      }
+      if (raw === null) return;
+      setDraft(normalizeDraft(JSON.parse(raw)));
     } catch (error) {
-      localStorage.removeItem('formwheel_form');
+      // Do not erase a damaged draft or attempt a second storage operation
+      // when browser policy prevents access.
+      showToast('저장된 초안을 읽을 수 없어요. 기존 저장 내용은 삭제하지 않았어요.');
     }
   }
 
@@ -426,7 +441,6 @@
   }
 
   function generateLink() {
-    save(false);
 
     const payload = getFormData();
     const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
@@ -700,8 +714,9 @@
     } catch (_) {
       generatedLinkEl.focus();
       generatedLinkEl.select();
-      document.execCommand('copy');
-      showToast('링크가 복사됐어요!');
+      let copied = false;
+      try { copied = document.execCommand('copy') === true; } catch (_) { /* manual copy */ }
+      showToast(copied ? '링크가 복사됐어요!' : '자동 복사에 실패했어요. 선택된 링크를 직접 복사해주세요.');
     }
   }
 
@@ -852,26 +867,12 @@
 
     try {
       const encoded = hash.slice(6);
-      const data = JSON.parse(decodeURIComponent(escape(atob(encoded))));
-
-      if (!data || typeof data !== 'object') return;
-
-      titleEl.value = typeof data.title === 'string' ? data.title : '';
-      descEl.value = typeof data.description === 'string' ? data.description : '';
-
-      if (Array.isArray(data.questions)) {
-        questions = data.questions.map(q => ({
-          text: String(q.text || ''),
-          type: q.type === 'text' ? 'text' : (q.type === 'checkbox' ? 'checkbox' : 'choice'),
-          choices: Array.isArray(q.choices) ? q.choices.map(v => String(v || '')) : [],
-          wheelAnswers: Array.isArray(q.wheelAnswers) ? q.wheelAnswers.map(v => String(v || '')) : []
-        }));
-      }
-
-      localStorage.setItem('formwheel_form', JSON.stringify(getFormData()));
-      showToast('공유된 Form을 불러왔어요!');
+      const data = normalizeDraft(JSON.parse(decodeURIComponent(escape(atob(encoded)))));
+      setDraft(data);
+      sharedDraftPending = true;
+      showToast('공유된 Form을 열었어요. 기존 초안은 저장 버튼을 누르기 전까지 유지돼요.');
     } catch (_) {
-      showToast('링크 데이터를 읽을 수 없어요.');
+      showToast('링크 데이터를 읽을 수 없어요. 기존 초안은 유지됩니다.');
     }
   }
 
