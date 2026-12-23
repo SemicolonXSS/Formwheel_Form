@@ -12,49 +12,53 @@
     appId: "1:431583088241:web:74e0e34ea1e3e1170c55d0"
   };
   let db = null;
-  let fbReady = false;
+  let auth = null;
   try {
-    firebase.initializeApp(firebaseConfig);
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     db = firebase.database();
-    fbReady = true;
+    auth = firebase.auth();
   } catch (e) {
-    fbReady = false;
+    db = null;
+    auth = null;
   }
 
-  async function storeGet(key) {
-    if (!fbReady) return null;
-    try {
-      const snap = await db.ref('data/' + key).once('value');
-      return snap.exists() ? snap.val() : null;
-    } catch (e) {
-      return null;
+  // 설문/응답은 보안 규칙이 있는 formwheelV2/forms 에 저장합니다.
+  const FORMS_PATH = 'formwheelV2/forms/';
+  const isFormId = (id) => /^[a-z0-9]{6,16}$/.test(id);
+
+  // 저장된 로그인(계정 또는 익명)을 먼저 복원하고, 없을 때만 익명 로그인합니다.
+  let userPromise = null;
+  function ensureUser() {
+    if (!auth) return Promise.reject(new Error('firebase-unavailable'));
+    if (auth.currentUser) return Promise.resolve(auth.currentUser);
+    if (!userPromise) {
+      userPromise = new Promise((resolve, reject) => {
+        const stop = auth.onAuthStateChanged((user) => {
+          stop();
+          if (user) resolve(user);
+          else auth.signInAnonymously().then((result) => resolve(result.user), reject);
+        }, reject);
+      }).finally(() => { userPromise = null; });
     }
+    return userPromise;
   }
-  async function storeSet(key, val) {
-    if (!fbReady) return false;
-    try {
-      await db.ref('data/' + key).set(val);
-      return true;
-    } catch (e) {
-      return false;
-    }
+
+  async function fetchForm(formId) {
+    if (!db || !isFormId(formId)) return null;
+    const snap = await db.ref(FORMS_PATH + formId + '/public').once('value');
+    return snap.val();
   }
-  async function storeList(prefix) {
-    if (!fbReady) return [];
-    try {
-      const snap = await db.ref('data')
-        .orderByKey()
-        .startAt(prefix)
-        .endAt(prefix + '\uf8ff')
-        .once('value');
-      const val = snap.val() || {};
-      return Object.keys(val);
-    } catch (e) {
-      return [];
-    }
+
+  function errorMessage(error, fallback) {
+    const code = String((error && (error.code || error.message)) || '');
+    if (/permission[_-]denied/i.test(code)) return fallback + ' (권한 거부: Firebase 규칙을 확인해주세요)';
+    if (/operation-not-allowed|admin-restricted/i.test(code)) return fallback + ' (Firebase 익명 로그인이 꺼져 있어요)';
+    return fallback + ' 인터넷 연결을 확인해주세요.';
   }
-  function uid(len) {
-    return Math.random().toString(36).slice(2, 2 + len);
+
+  function newFormId() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    return Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => chars[n % chars.length]).join('');
   }
 
   const $ = (selector) => document.querySelector(selector);
@@ -477,6 +481,13 @@
       }
     }
 
+    if (title.length > 120 || descEl.value.trim().length > 500 || validQuestions.length > 100 ||
+        validQuestions.some(q => q.text.length > 500 || (q.choices || []).length > 100 ||
+          (q.choices || []).some(c => c.length > 500))) {
+      showToast('설문이 너무 길어요. 제목·설명·질문 길이와 개수를 줄여주세요.');
+      return;
+    }
+
     save(false);
 
     const publishBtn = $('#publishBtn');
@@ -484,15 +495,32 @@
     publishBtn.disabled = true;
     publishBtn.textContent = '게시하는 중...';
 
-    const payload = getFormData();
-    const formId = uid(8);
-    const ok = await storeSet('frm:' + formId + ':meta', payload);
+    const data = getFormData();
+    const formId = newFormId();
+    let failure = null;
+    try {
+      const user = await ensureUser();
+      await db.ref(FORMS_PATH + formId + '/public').set({
+        owner: user.uid,
+        title: data.title,
+        description: data.description,
+        updatedAt: data.updatedAt,
+        questions: data.questions.filter(q => q.text.trim()).map(q => ({
+          text: q.text,
+          type: q.type,
+          choices: q.type === 'text' ? [] : q.choices.filter(c => c.trim()),
+          wheelAnswers: q.wheelAnswers.slice(0, 100).map(v => v.slice(0, 500))
+        }))
+      });
+    } catch (error) {
+      failure = error;
+    }
 
     publishBtn.disabled = false;
     publishBtn.textContent = originalText;
 
-    if (!ok) {
-      showToast('게시에 실패했어요. 인터넷 연결을 확인하고 다시 시도해주세요.');
+    if (failure) {
+      showToast(errorMessage(failure, '게시에 실패했어요.'));
       return;
     }
 
@@ -504,7 +532,7 @@
 
     openShareModal(
       '설문이 게시됐어요 🎉',
-      '아래 링크를 공유하면 누구나 어떤 기기에서든 바로 응답할 수 있어요. 응답은 서버에 모여서 "응답 보기"에서 실시간으로 확인할 수 있어요.',
+      '아래 링크를 공유하면 누구나 어떤 기기에서든 바로 응답할 수 있어요. 응답은 게시한 브라우저(또는 로그인한 계정)의 "응답 보기"에서만 확인할 수 있어요.',
       link
     );
   }
@@ -540,21 +568,25 @@
     loading.textContent = '불러오는 중...';
     responsesListEl.appendChild(loading);
 
-    const formSnapshot = await storeGet('frm:' + formId + ':meta');
-    if (!formSnapshot) {
-      showEmptyResponses('설문을 찾을 수 없어요', '링크나 코드를 다시 확인해주세요.');
+    let formSnapshot = null;
+    const list = [];
+    try {
+      const user = await ensureUser();
+      formSnapshot = await fetchForm(formId);
+      if (!formSnapshot) {
+        showEmptyResponses('설문을 찾을 수 없어요', '링크나 코드를 다시 확인해주세요. 이전 방식으로 게시한 설문은 다시 게시해야 해요.');
+        return;
+      }
+      if (formSnapshot.owner !== user.uid) {
+        showEmptyResponses('응답을 볼 권한이 없어요', '설문을 게시한 브라우저 또는 계정에서 열어주세요.');
+        return;
+      }
+      const snapshot = await db.ref(FORMS_PATH + formId + '/responses').once('value');
+      list.push(...Object.values(snapshot.val() || {}));
+    } catch (error) {
+      showEmptyResponses('응답을 불러오지 못했어요', errorMessage(error, '조회에 실패했어요.'));
       return;
     }
-
-    const prefix='frm:'+formId+':resp:',list=[];let cursor=null;
-    try{
-      while(true){
-        let query=db.ref('data').orderByKey().startAt(cursor||prefix).endAt(prefix+'\uf8ff').limitToFirst(51);
-        const snapshot=await query.once('value'),page=snapshot.val()||{},keys=Object.keys(page).sort().filter(k=>k!==cursor);
-        for(const key of keys)if(page[key])list.push(page[key]);
-        if(keys.length<(cursor?50:51))break;cursor=keys[keys.length-1];
-      }
-    }catch{showEmptyResponses('응답을 불러오지 못했습니다','연결과 조회 권한을 확인해주세요.');return;}
     list.sort((a,b)=>new Date(a.submittedAt||0)-new Date(b.submittedAt||0));
 
     responsesListEl.replaceChildren();
@@ -759,6 +791,7 @@
           const input = document.createElement('input');
           input.type = 'text';
           input.placeholder = '답변을 입력하세요';
+          input.maxLength = 2000;
           input.style.width = '100%';
           input.addEventListener('input', (e) => { answers[idx] = e.target.value; });
           qBox.appendChild(input);
@@ -802,18 +835,30 @@
       submitBtn.style.width = '100%';
       submitBtn.textContent = '제출';
       submitBtn.addEventListener('click', async () => {
+        const cleaned = {};
+        Object.entries(answers).forEach(([key, value]) => {
+          const answer = Array.isArray(value) ? value : String(value).trim();
+          if (answer.length) cleaned[key] = answer;
+        });
+        if (!Object.keys(cleaned).length) {
+          showToast('하나 이상의 질문에 답해주세요.');
+          return;
+        }
+
         submitBtn.disabled = true;
         submitBtn.textContent = '제출 중...';
 
-        const ok = await storeSet('frm:' + formId + ':resp:' + uid(10), {
-          answers,
-          submittedAt: new Date().toISOString()
-        });
-
-        if (!ok) {
+        try {
+          const user = await ensureUser();
+          await db.ref(FORMS_PATH + formId + '/responses').push().set({
+            respondent: user.uid,
+            answers: cleaned,
+            submittedAt: firebase.database.ServerValue.TIMESTAMP
+          });
+        } catch (error) {
           submitBtn.disabled = false;
           submitBtn.textContent = '제출';
-          showToast('제출에 실패했어요. 인터넷 연결을 확인하고 다시 시도해주세요.');
+          showToast(errorMessage(error, '제출에 실패했어요.'));
           return;
         }
 
@@ -852,7 +897,13 @@
       return;
     }
 
-    const data = await storeGet('frm:' + formId + ':meta');
+    let data = null;
+    try {
+      data = await fetchForm(formId);
+    } catch (error) {
+      renderRespondPage({ title: '설문을 불러오지 못했어요', description: errorMessage(error, '잠시 후 다시 시도해주세요.'), questions: [] }, null);
+      return;
+    }
     if (!data) {
       renderRespondPage({ title: '설문을 찾을 수 없어요', description: '링크가 잘못되었거나 설문이 삭제되었을 수 있어요.', questions: [] }, null);
       return;
