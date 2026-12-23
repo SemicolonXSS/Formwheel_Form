@@ -154,8 +154,8 @@
       });
 
       const wheel = makeButton('🎡 돌림판 생성', 'btn');
-      wheel.title = '이 질문으로 돌림판 만들기';
-      wheel.addEventListener('click', () => generateWheelLink(index));
+      wheel.title = '게시한 설문의 실제 응답으로 돌림판 만들기';
+      wheel.addEventListener('click', generateWheelLink);
 
       actions.append(up, down, wheel, del);
       head.append(drag, num, actions);
@@ -556,7 +556,9 @@
     responsesListEl.appendChild(empty);
   }
 
+  let responseLoadVersion = 0;
   async function loadResponses(formId) {
+    const loadVersion = ++responseLoadVersion;
     if (!formId) {
       showEmptyResponses('아직 게시된 설문이 없어요', '먼저 "설문 게시" 버튼으로 설문을 게시하거나, 위에 설문 링크를 붙여넣어 조회해보세요.');
       return;
@@ -573,6 +575,7 @@
     try {
       const user = await ensureUser();
       formSnapshot = await fetchForm(formId);
+      if (loadVersion !== responseLoadVersion) return;
       if (!formSnapshot) {
         showEmptyResponses('설문을 찾을 수 없어요', '링크나 코드를 다시 확인해주세요. 이전 방식으로 게시한 설문은 다시 게시해야 해요.');
         return;
@@ -582,8 +585,10 @@
         return;
       }
       const snapshot = await db.ref(FORMS_PATH + formId + '/responses').once('value');
-      list.push(...Object.values(snapshot.val() || {}));
+      if (loadVersion !== responseLoadVersion) return;
+      list.push(...Object.values(snapshot.val() || {}).filter(response => response && typeof response === 'object'));
     } catch (error) {
+      if (loadVersion !== responseLoadVersion) return;
       showEmptyResponses('응답을 불러오지 못했어요', errorMessage(error, '조회에 실패했어요.'));
       return;
     }
@@ -604,13 +609,16 @@
 
     // Make the wheel from actual published responses, never manually entered sample answers.
     (formSnapshot.questions || []).forEach((question, questionIndex) => {
-      if (question.type !== 'text') return;
+      if (!['text', 'choice', 'checkbox'].includes(question.type)) return;
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:10px;border:1px solid var(--border, #ddd);border-radius:10px;';
       const name = document.createElement('span');
-      name.textContent = (questionIndex + 1) + '. ' + (question.text || '주관식 질문');
+      name.textContent = (questionIndex + 1) + '. ' + (question.text || '질문');
       const wheelBtn = makeButton('🎡 응답으로 돌림판 생성', 'btn primary');
-      wheelBtn.addEventListener('click', () => generateWheelFromResponses(question, questionIndex, list));
+      const entries = collectResponseEntries(question, questionIndex, list);
+      wheelBtn.disabled = entries.length === 0;
+      if (wheelBtn.disabled) wheelBtn.textContent = '제출된 답변 없음';
+      wheelBtn.addEventListener('click', () => generateWheelFromResponses(formId, question, questionIndex, list));
       row.append(name, wheelBtn);
       responsesListEl.appendChild(row);
     });
@@ -676,66 +684,48 @@
     responsesModal.setAttribute('aria-hidden', 'true');
   }
 
-  // Form → Wheel uses Wheel's actual #w= import format, not the old unsupported #wheel=.
-  // One Wheel entry per unique answer; weight equals the number of submissions.
-  // Wheel's weighted engine supports counts up to 1,000,000.
-  function makeWeightedWheelEntries(rawAnswers, prefix) {
+  // Aggregate only submitted answers, never unused editor choices.
+  function collectResponseEntries(question, questionIndex, responses) {
     const counts = new Map();
-    rawAnswers.forEach(value => {
-      if (typeof value !== 'string') return;
-      const label = value.trim().replace(/\s+/g, ' ').slice(0, 200);
-      if (!label) return;
-      const key = label.toLocaleLowerCase();
-      const previous = counts.get(key);
-      if (previous) previous.weight = Math.min(1000000, previous.weight + 1);
-      else counts.set(key, { label, weight: 1 });
-    });
-    return Array.from(counts.values()).map((item, index) => ({
-      id: prefix + '-' + index, label: item.label, weight: item.weight
-    }));
+    const isCheckbox = question.type === 'checkbox';
+    const allowed = question.type === 'text' ? null : new Set(question.choices || []);
+    for (const response of Object.values(responses || {})) {
+      const value = response && response.answers && response.answers[questionIndex];
+      const answers = isCheckbox
+        ? (Array.isArray(value) ? value : [])
+        : (typeof value === 'string' ? [value] : []);
+      const seen = new Set();
+      for (const answer of answers) {
+        if (typeof answer !== 'string' || (allowed && !allowed.has(answer))) continue;
+        const key = allowed ? answer : answer.trim();
+        if (!key.trim() || seen.has(key)) continue;
+        seen.add(key);
+        const record = counts.get(key);
+        if (record) record.weight = Math.min(1000000, record.weight + 1);
+        else counts.set(key, { label: key.slice(0, 200), weight: 1 });
+      }
+    }
+    return Array.from(counts.values());
   }
 
-  function openWheelDirectly(entries) {
+  function generateWheelFromResponses(formId, question, questionIndex, responses) {
+    const entries = collectResponseEntries(question, questionIndex, responses);
     if (!entries.length) {
-      showToast('돌림판에 넣을 항목이 없어요.');
+      showToast('이 질문에 제출된 답변이 아직 없어요.');
       return;
     }
-    const payload = { entries, style: {}, fun: {} };
-    const link = WHEEL_BASE_URL + '#w=' + encodeURIComponent(JSON.stringify(payload));
-    // Navigate in the same tab so mobile pop-up blockers do not interrupt the flow.
-    window.location.assign(link);
-  }
-
-  function generateWheelFromResponses(question, questionIndex, responses) {
-    const values = responses.map(response => response && response.answers && response.answers[questionIndex]);
-    const entries = makeWeightedWheelEntries(values, 'form-answer');
-    if (!entries.length) {
-      showToast('이 주관식 질문에 제출된 답변이 아직 없어요.');
-      return;
-    }
-    // The published form ID points Wheel at the live Firebase response stream.
-    const formId = extractFormId(responsesLookupEl.value.trim());
-    if (!/^[a-z0-9]{6,16}$/i.test(formId)) {
+    if (!isFormId(formId)) {
       showToast('게시한 설문 링크 또는 코드를 먼저 조회해주세요.');
       return;
     }
     window.location.assign(WHEEL_BASE_URL + '#formlive=' + encodeURIComponent(formId + ':' + questionIndex));
   }
 
-  function generateWheelLink(index) {
-    const q = questions[index];
-    if (!q) return;
-    if (q.type === 'text') {
-      showResponses();
-      showToast('응답 보기에서 주관식 질문의 “돌림판 생성”을 눌러주세요.');
-      return;
-    }
-    const entries = makeWeightedWheelEntries(q.choices || [], 'form-choice');
-    if (entries.length < 2) {
-      showToast('돌림판을 만들려면 서로 다른 선택지가 2개 이상 필요해요.');
-      return;
-    }
-    openWheelDirectly(entries);
+  function generateWheelLink() {
+    // Draft questions can be reordered or edited after publishing. Let the
+    // owner select the actual published question in the response view instead.
+    showResponses();
+    showToast('응답 보기에서 게시된 질문의 “응답으로 돌림판 생성”을 눌러주세요.');
   }
 
   async function copyLink() {
