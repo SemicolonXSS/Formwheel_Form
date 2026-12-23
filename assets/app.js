@@ -683,7 +683,7 @@
     const counts = new Map();
     rawAnswers.forEach(value => {
       if (typeof value !== 'string') return;
-      const label = value.trim().replace(/\\s+/g, ' ').slice(0, 200);
+      const label = value.trim().replace(/\s+/g, ' ').slice(0, 200);
       if (!label) return;
       const key = label.toLocaleLowerCase();
       const previous = counts.get(key);
