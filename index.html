@@ -14,7 +14,7 @@
 <link rel="icon" type="image/svg+xml" href="https://semicolonxss.github.io/Formwheel/assets/formwheel-favicon.svg">
 <style id="secol-accessibility-css">#secol-skip-link{position:fixed;left:12px;top:-100px;z-index:100000;padding:12px 18px;background:#fff;color:#172033;border:2px solid #172033;border-radius:10px;font:700 15px system-ui;text-decoration:none}#secol-skip-link:focus{top:12px}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #e87920;outline-offset:3px}@media(prefers-reduced-motion:reduce){html:focus-within{scroll-behavior:auto}*,*::before,*::after{scroll-behavior:auto!important}}</style><script type="module" src="https://semicolonxss.github.io/Formwheel/shared/direct-visitor.js?v=20261028"></script>
 </head>
-<body><div role="note" style="position:relative;z-index:1;box-sizing:border-box;max-width:58rem;margin:12px auto;padding:10px 13px;border:1px solid #e3bc72;border-radius:10px;background:#fff7e9;color:#624414;font:14px/1.55 system-ui"><strong>🚧 온라인 폼 공사 중</strong><div>클라우드 설문 게시 및 응답 조회가 제한될 수 있어요. 로컬 초안 저장, 편집 링크, JSON 백업은 별도로 이용할 수 있어요.</div></div><a id="secol-skip-link" href="#secol-main-content">본문으로 건너뛰기</a><span id="secol-main-content" tabindex="-1" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)" aria-label="본문 시작"></span>
+<body><a id="secol-skip-link" href="#secol-main-content">본문으로 건너뛰기</a><span id="secol-main-content" tabindex="-1" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)" aria-label="본문 시작"></span>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand fw-hub-logo" href="https://semicolonxss.github.io/Formwheel/" aria-label="FormWheel 메인으로 이동"><span class="fw-hub-form">Form</span><span class="fw-hub-icon" aria-hidden="true"></span><span class="fw-hub-wheel">Wheel</span></a>
@@ -103,7 +103,7 @@
 <div class="modal" id="responsesModal" aria-hidden="true">
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="responsesTitle" style="max-width:680px;max-height:82vh;overflow:auto">
     <h3 id="responsesTitle">응답 보기</h3>
-    <p style="color:var(--muted);font-size:13px;margin:0 0 12px">설문 링크(또는 코드)를 입력하면 서버에 모인 모든 응답을 실시간으로 확인할 수 있어요. 다른 기기에서 제출한 응답도 여기서 보여요.</p>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 12px">내가 게시한 설문의 링크(또는 코드)를 입력하면 응답을 확인할 수 있어요. 게시한 브라우저 또는 로그인한 계정에서만 볼 수 있어요.</p>
     <div class="link-row" style="margin-bottom:14px">
       <input id="responsesLookup" type="text" placeholder="설문 링크 또는 코드 붙여넣기">
       <button class="btn primary" id="lookupResponsesBtn" type="button">조회</button>
@@ -117,9 +117,10 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script defer src="./assets/app.js?v=20261221-draft-safety"></script>
+<script defer src="./assets/app.js?v=20261223-secure-forms"></script>
 <script type="module" src="https://semicolonxss.github.io/Formwheel/assets/live-presence.js?v=20261017-duration"></script>
 
 <!-- 세랜 대규모 개선: 독립형 도움말, 공유, 단축키. 게임 로직 및 데이터 저장은 변경하지 않음. -->
@@ -150,5 +151,3 @@ document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.isC
 <script>(function(){const b=document.getElementById('secol-share-link'),status=document.getElementById('secol-share-status');if(!b||!status)return;b.addEventListener('click',async()=>{const url=location.origin+location.pathname;try{if(navigator.share){await navigator.share({title:document.title,url});status.textContent='공유 메뉴를 열었습니다.';return}if(navigator.clipboard&&isSecureContext){await navigator.clipboard.writeText(url);status.textContent='프로젝트 주소가 복사되었습니다.';b.textContent='✓ 복사됨';setTimeout(()=>b.textContent='🔗 공유',2000);return}window.prompt('프로젝트 주소를 복사하세요',url);status.textContent='주소를 확인하세요'}catch(e){if(e.name!=='AbortError'){window.prompt('프로젝트 주소를 복사하세요',url);status.textContent='주소를 확인하세요'}}})})();</script>
 </body>
 </html>
-
-
