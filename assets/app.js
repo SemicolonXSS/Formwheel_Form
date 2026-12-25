@@ -457,37 +457,40 @@
     );
   }
 
-  async function publishForm() {
-    const title = titleEl.value.trim();
-    if (!title) {
+  function validatedPublishData() {
+    const data = getFormData();
+    if (!data.title) {
       showToast('설문 제목을 입력해주세요.');
       titleEl.focus();
-      return;
+      return null;
     }
-
-    const validQuestions = questions.filter(q => q.text.trim());
+    const validQuestions = data.questions.filter(q => q.text.trim());
     if (!validQuestions.length) {
       showToast('질문을 1개 이상 입력해주세요.');
-      return;
+      return null;
     }
-
     for (const q of validQuestions) {
-      if (q.type !== 'text') {
-        const filled = (q.choices || []).map(c => c.trim()).filter(Boolean);
-        if (filled.length < 2) {
-          showToast('모든 객관식/체크박스 질문에는 선택지가 2개 이상 필요해요.');
-          return;
-        }
+      if (q.type !== 'text' && q.choices.map(c => c.trim()).filter(Boolean).length < 2) {
+        showToast('모든 객관식/체크박스 질문에는 선택지가 2개 이상 필요해요.');
+        return null;
       }
     }
-
-    if (title.length > 120 || descEl.value.trim().length > 500 || validQuestions.length > 100 ||
-        validQuestions.some(q => q.text.length > 500 || (q.choices || []).length > 100 ||
-          (q.choices || []).some(c => c.length > 500))) {
+    if (data.title.length > 120 || data.description.length > 500 || validQuestions.length > 100 ||
+        validQuestions.some(q => q.text.length > 500 || q.choices.length > 100 ||
+          q.choices.some(c => c.length > 500))) {
       showToast('설문이 너무 길어요. 제목·설명·질문 길이와 개수를 줄여주세요.');
-      return;
+      return null;
     }
+    return {...data, questions: validQuestions.map(q => ({
+      text: q.text, type: q.type,
+      choices: q.type === 'text' ? [] : q.choices.filter(c => c.trim()),
+      wheelAnswers: q.wheelAnswers.slice(0,100).map(v => v.slice(0,500))
+    }))};
+  }
 
+  async function publishForm() {
+    const data = validatedPublishData();
+    if (!data) return;
     save(false);
 
     const publishBtn = $('#publishBtn');
@@ -495,7 +498,6 @@
     publishBtn.disabled = true;
     publishBtn.textContent = '게시하는 중...';
 
-    const data = getFormData();
     const formId = newFormId();
     let failure = null;
     try {
@@ -505,12 +507,7 @@
         title: data.title,
         description: data.description,
         updatedAt: data.updatedAt,
-        questions: data.questions.filter(q => q.text.trim()).map(q => ({
-          text: q.text,
-          type: q.type,
-          choices: q.type === 'text' ? [] : q.choices.filter(c => c.trim()),
-          wheelAnswers: q.wheelAnswers.slice(0, 100).map(v => v.slice(0, 500))
-        }))
+        questions: data.questions
       });
     } catch (error) {
       failure = error;
@@ -747,7 +744,7 @@
     linkModal.setAttribute('aria-hidden', 'true');
   }
 
-  function renderRespondPage(data, formId) {
+  function renderRespondPage(data, formId, rehearsal = null) {
     const card = $('#respondCard');
     const answers = {};
 
@@ -763,9 +760,15 @@
       desc.className = 'preview-desc';
       desc.textContent = data.description || '';
 
+      if (rehearsal) {
+        const banner = document.createElement('p');
+        banner.textContent = 'FORM DRY RUN · 테스트 응답 (서버 및 실제 집계에 저장하지 않아요)';
+        banner.setAttribute('role', 'status');
+        card.append(banner, makeDryExit());
+      }
       card.append(title, desc);
 
-      if (!formId) {
+      if (!formId && !rehearsal) {
         return;
       }
 
@@ -835,6 +838,11 @@
           return;
         }
 
+        if (rehearsal) {
+          submitBtn.disabled = true;
+          rehearsal(cleaned);
+          return;
+        }
         submitBtn.disabled = true;
         submitBtn.textContent = '제출 중...';
 
@@ -866,6 +874,58 @@
     }
 
     renderForm();
+  }
+
+  let dryRun = null;
+  function makeDryExit() {
+    const exit = makeButton('편집기로 돌아가기', 'btn');
+    exit.addEventListener('click', () => {
+      dryRun = null;
+      $('#respondPage').style.display = 'none';
+      $('#respondCard').replaceChildren();
+      document.querySelector('body > header.topbar').style.display = '';
+      document.querySelector('body > main').style.display = '';
+      $('#dryRunBtn').focus();
+    });
+    return exit;
+  }
+  function openDryRun() {
+    const snapshot = validatedPublishData();
+    if (!snapshot) return;
+    dryRun = {snapshot, responses: []};
+    document.querySelector('body > header.topbar').style.display = 'none';
+    document.querySelector('body > main').style.display = 'none';
+    $('#respondPage').style.display = 'block';
+    renderDryRespond();
+  }
+  function renderDryRespond() {
+    if (!dryRun) return;
+    renderRespondPage(dryRun.snapshot, null, cleaned => {
+      if (!dryRun) return;
+      dryRun.responses.push({answers: cleaned});
+      const card = $('#respondCard');
+      card.replaceChildren();
+      const heading = document.createElement('h2');
+      heading.textContent = '테스트 제출 완료 · ' + dryRun.responses.length + '건';
+      const note = document.createElement('p');
+      note.textContent = '아래는 이번 연습에서만 모은 응답 집계예요. 미응답 항목은 제외되며 다중 선택은 각각 집계합니다.';
+      card.append(heading, note);
+      dryRun.snapshot.questions.forEach((q,i) => {
+        const box = document.createElement('div');
+        box.className = 'preview-q';
+        const label = document.createElement('b');
+        label.textContent = (i+1)+'. '+q.text;
+        box.append(label);
+        const entries = collectResponseEntries(q, i, dryRun.responses);
+        const list = document.createElement('ul');
+        if (!entries.length) { const li = document.createElement('li'); li.textContent='미응답'; list.append(li); }
+        entries.forEach(entry => { const li = document.createElement('li'); li.textContent=entry.label+' · '+entry.weight+'회'; list.append(li); });
+        box.append(list); card.append(box);
+      });
+      const again = makeButton('다른 테스트 응답 제출', 'btn primary');
+      again.addEventListener('click', renderDryRespond);
+      card.append(again, makeDryExit());
+    });
   }
 
   async function loadRespondFromFirebase(formId) {
@@ -957,6 +1017,7 @@
 
   $('#linkBtn').addEventListener('click', generateLink);
   $('#publishBtn').addEventListener('click', publishForm);
+  $('#dryRunBtn')?.addEventListener('click', openDryRun);
   $('#responsesBtn').addEventListener('click', showResponses);
   $('#lookupResponsesBtn').addEventListener('click', () => {
     const id = extractFormId(responsesLookupEl.value.trim());
